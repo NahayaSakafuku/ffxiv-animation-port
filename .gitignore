@@ -1,0 +1,7 @@
+# Local source assets and diagnostic reports
+/private/
+
+# Python bytecode can embed absolute source paths
+__pycache__/
+*.pyc
+*.pyo

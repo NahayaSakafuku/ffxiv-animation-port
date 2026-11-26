@@ -1,0 +1,4 @@
+interface:
+  display_name: "FF14 通用动画移植"
+  short_description: "重定向与精修骨骼动画，烘焙二级运动，保留原生事件并生成多目标 PAP/SKLB"
+  default_prompt: "使用 $ffxiv-animation-port，检查源动作和目标资源，按实际骨架与原生事件要求移植、精修并交付动画。"

@@ -1,0 +1,141 @@
+"""Read SKLB hpla animation-layer membership without modifying the input.
+
+Optional XAT skeleton XML must come from the same Havok payload. Reported
+unassigned/overlapping bones need target-specific interpretation; this tool
+does not choose layers or claim that the game will animate every member.
+"""
+import argparse
+from collections import Counter, defaultdict
+import hashlib
+import json
+from pathlib import Path
+import struct
+import sys
+import xml.etree.ElementTree as ET
+
+from compare_havok_skeletons import read_skeleton
+
+
+def inspect(path, skeleton=None):
+    data = Path(path).read_bytes()
+    if len(data) < 16 or data[:4] != b'blks':
+        raise ValueError('Not a supported SKLB (expected on-disk magic blks)')
+    version1, version2 = struct.unpack_from('<HH', data, 4)
+    if version2 == 0x3133:
+        header_size, havok_offset = struct.unpack_from('<II', data, 8)
+        if header_size < 24:
+            raise ValueError('Invalid new SKLB data-header size')
+        layer_offset = (header_size + 15) // 16 * 16
+    elif version2 == 0x3132:
+        layer_offset, havok_offset = struct.unpack_from('<HH', data, 8)
+        header_size = None
+    else:
+        raise ValueError(f'Unsupported SKLB Version2 0x{version2:04x}')
+    if not 12 <= layer_offset < havok_offset < len(data):
+        raise ValueError('Layer/Havok offset outside valid file bounds')
+
+    def unpack(fmt, at, end=havok_offset):
+        size = struct.calcsize(fmt)
+        if at < layer_offset or at + size > end:
+            raise ValueError(f'Layer field out of bounds at {at}')
+        return struct.unpack_from(fmt, data, at)
+
+    if data[layer_offset:layer_offset + 4] != b'hpla':
+        raise ValueError('Declared layer location does not contain hpla')
+    count, = unpack('<h', layer_offset + 4)
+    if count < 0:
+        raise ValueError('Negative layer count')
+    offsets = unpack(f'<{count}h', layer_offset + 6)
+    table_end = layer_offset + 6 + 2 * count
+    names = skeleton['names'] if skeleton else None
+    layers, ranges = [], []
+    assigned = set()
+    memberships = defaultdict(list)
+    for number, relative in enumerate(offsets):
+        start = layer_offset + relative
+        if start < table_end:
+            raise ValueError(f'Layer {number} overlaps its offset table')
+        layer_id, bone_count = unpack('<ih', start)
+        if bone_count < 0:
+            raise ValueError(f'Negative bone count in layer {number}')
+        indices = list(unpack(f'<{bone_count}h', start + 6))
+        end = start + 6 + 2 * bone_count
+        if any(start < old_end and end > old_start for old_start, old_end in ranges):
+            raise ValueError(f'Layer {number} storage overlaps another layer block')
+        ranges.append((start, end))
+        duplicates = sorted(i for i, n in Counter(indices).items() if n > 1)
+        item = dict(number=number, id=layer_id, relative_offset=relative,
+                    count=bone_count, bone_indices=indices,
+                    duplicate_indices=duplicates,
+                    negative_indices=sorted({i for i in indices if i < 0}))
+        if names is not None:
+            item['bone_names'] = [names[i] if 0 <= i < len(names) else None for i in indices]
+            item['out_of_range_indices'] = sorted({i for i in indices if not 0 <= i < len(names)})
+        layers.append(item)
+        for i in set(indices):
+            assigned.add(i)
+            memberships[i].append(dict(number=number, id=layer_id))
+    section_end = max([table_end] + [end for _, end in ranges])
+    report = dict(path=Path(path).name, bytes=len(data),
+                  sha256=hashlib.sha256(data).hexdigest(),
+                  version1=f'0x{version1:04x}', version2=f'0x{version2:04x}',
+                  data_header_size=header_size, layer_offset=layer_offset,
+                  layer_section_end=section_end, havok_offset=havok_offset,
+                  trailing_layer_padding_bytes=havok_offset - section_end,
+                  havok_payload_bytes=len(data) - havok_offset,
+                  havok_payload_sha256=hashlib.sha256(data[havok_offset:]).hexdigest(),
+                  layer_count=count, layers=layers,
+                  overlapping_memberships=[dict(index=i, layers=ms) for i, ms in sorted(memberships.items()) if len(ms) > 1],
+                  structural_parse_pass=True,
+                  scope='Read-only SKLB layer structure; membership semantics and game playback are not validated')
+    if names is not None:
+        missing = sorted(set(range(len(names))) - assigned)
+        report.update(skeleton_xml=skeleton['path'], skeleton_bones=len(names),
+                      unassigned_indices=missing, unassigned_names=[names[i] for i in missing])
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sklb', type=Path)
+    parser.add_argument('--skeleton-xml', type=Path)
+    parser.add_argument('--skeleton-index', type=int)
+    parser.add_argument('--output', type=Path)
+    args = parser.parse_args()
+    try:
+        inputs = {args.sklb.resolve()}
+        if args.skeleton_xml:
+            inputs.add(args.skeleton_xml.resolve())
+        if args.output and args.output.resolve() in inputs:
+            raise ValueError('Report must not overwrite an input')
+        skeleton = read_skeleton(args.skeleton_xml, args.skeleton_index) if args.skeleton_xml else None
+        report = inspect(args.sklb, skeleton)
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
+        summary = {k: report[k] for k in ['path', 'version2', 'layer_offset', 'havok_offset',
+                                        'havok_payload_sha256', 'structural_parse_pass']}
+        summary['layers'] = [dict(id=l['id'], count=l['count'],
+                                 min_index=min(l['bone_indices'], default=None),
+                                 max_index=max(l['bone_indices'], default=None),
+                                 duplicate_indices=l['duplicate_indices']) for l in report['layers']]
+        if skeleton:
+            summary.update(skeleton_bones=report['skeleton_bones'],
+                           unassigned_count=len(report['unassigned_indices']),
+                           unassigned_name_examples=report['unassigned_names'][:20],
+                           out_of_range_indices=sorted({i for l in report['layers'] for i in l['out_of_range_indices']}))
+        if args.output:
+            summary['report'] = args.output.name
+        print(json.dumps(summary, ensure_ascii=True, indent=2))
+        return 0
+    except OSError as error:
+        filename = Path(error.filename).name if error.filename else "input file"
+        print(f"ERROR: Could not read or write {filename} ({type(error).__name__}).", file=sys.stderr)
+        return 1
+    except (ValueError, struct.error, ET.ParseError) as error:
+        print(f'ERROR: {error}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
