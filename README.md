@@ -1,0 +1,60 @@
+# FF14 Animation Port
+
+**A Codex skill for retargeting and refining skeletal animation for Final Fantasy XIV.**
+
+FF14 Animation Port helps adapt evaluated animation from FBX, Unity/VRC, and other supported sources to FFXIV characters, creatures, weapons, and accessories. It guides the work from source and target inspection through retargeting, native PAP/SKLB authoring, and validation.
+
+This skill is designed to work from the assets available for the current task. It does not assume a particular project, rig, action, tool version, or target layout.
+
+## What it covers
+
+- Retargeting motion to a target skeleton while preserving its required bone hierarchy and reference pose
+- Refining humanoid poses, hands, timing, and contacts
+- Baking offline secondary motion for chains such as cloth, hair, tails, and accessories
+- Preparing and handing off editable skinned models
+- Building or repairing PAP files while preserving native state entries, bindings, and event references
+- Adapting animation to multiple skeletons and diagnosing SKLB animation-layer, coordinate, scale, and shear issues
+
+The skill includes focused references for these workflows and three read-only inspection scripts:
+
+- `scripts/inspect_fbx_raw.py` lists raw FBX metadata, model nodes, skin bindings, and animation channels. It does not evaluate poses.
+- `scripts/compare_havok_skeletons.py` compares bone names, order, hierarchy, and reference transforms in XAT tag XML.
+- `scripts/inspect_sklb_layers.py` reads SKLB `hpla` animation-layer membership.
+
+## Install
+
+Copy the `ffxiv-animation-port` folder into your Codex skills directory, typically:
+
+```text
+~/.codex/skills/ffxiv-animation-port/
+```
+
+On Windows, the equivalent location is usually:
+
+```text
+%USERPROFILE%\.codex\skills\ffxiv-animation-port\
+```
+
+Restart or refresh Codex if needed, then invoke the skill with `$ffxiv-animation-port`.
+
+## Use
+
+Describe the source animation, target asset, and desired output. For example:
+
+> Use $ffxiv-animation-port to inspect this source FBX and target skeleton, retarget the motion, and prepare a PAP while preserving the target's native events.
+
+The skill routes to relevant references as needed. The scripts are optional diagnostics and do not replace Blender evaluation, tool readback, mesh/contact checks, or in-game testing.
+
+## Scope and validation
+
+File parsing, numerical checks, editor previews, and in-game behavior are separate levels of evidence. The skill asks the workflow to report which checks were actually performed. It does not install mods or modify game configuration by default.
+
+Input assets and generated diagnostic reports can contain local paths, custom bone or node names, and file hashes. Keep private work files out of public commits. The repository's `.gitignore` excludes a root-level `private/` folder and Python bytecode, but it does not filter files from manual archives.
+
+## License
+
+Released under the [MIT License](LICENSE).
+
+## 简介
+
+这是一个用于 FFXIV 骨骼动画移植与精修的 Codex skill，涵盖从 FBX、Unity/VRC 等来源重定向动画、烘焙二级运动、制作或修复 PAP/SKLB，以及检查骨架、动画层和运行时变换问题。它按当前任务读取对应参考文档，并提供三个只读检查脚本。实际验证范围应以文件回读、网格检查和游戏测试结果分别说明。
