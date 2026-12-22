@@ -1,6 +1,6 @@
 # PAP 组装、绑定与回读
 
-适用于把已求值的骨骼动画制作成完整本地 `.pap`，或修改现有 PAP。先完成[动画空间与蒙皮检查](animation-retargeting.md)，需要生成或修改骨架时再读[骨架与 XAT](skeleton-xat.md)。动画文件转换、PAP 组装、编辑器应用与游戏测试是不同步骤；已有匹配原生 SKLB 时不为生成 PAP 重做骨架。
+适用于制作、修改或诊断本地 `.pap`。只查事件时可直接[逐槽对比时间轴](events-and-timing.md#逐槽对比时间轴)，查索引或绑定时从[实际载荷](#回读实际载荷)开始。制作新动作时先核对[动画空间与蒙皮](animation-retargeting.md)，需要生成或修改骨架时再读[骨架与 XAT](skeleton-xat.md)。已有匹配原生 SKLB 时直接使用。
 
 ## 先识别目标和原生布局
 
@@ -23,9 +23,35 @@
 
 分别检查 `PAP 条目 → HavokIndex → 实际绑定/动画` 的关系，不能把条目顺序、Action 顺序、绑定对象和动画对象混称为同一索引。动作种类数与载荷对象数分别记录。
 
+可先用[逐槽对比时间轴](events-and-timing.md#逐槽对比时间轴)列出两版 info、Havok 区段指纹和内嵌 TMB。遇到 `HavokIndex` 变化时，从实际接收文件的载荷回读动画和绑定数组。不能用 info 条数充当动画数组长度。
+
 若用户只导入单条 Motion 或替换 Havok 载荷，接收方可能继续保留原 info 表和其他状态；按实际应用方式核对全部可能调用的索引。能取得时读取编辑器生成的临时 PAP，不从交付文件的一张表推断运行时一定使用同样布局。
 
 已有实机崩溃时，将失败 PAP 与已验证的模型和 SKLB 留在工作区，检查原版布局、最终载荷数组、实际调用索引与日志。若合并了内容相同的动画对象，核对编辑器应用后是否仍有原生动作引用被合并的索引。离线引用检查通过后，仍需确认加载的实际组合。参见[武器 PAP 的独立状态](weapon-pap-cases.md#独立状态可以共享动作内容)。
+
+## 回读实际载荷
+
+从 skill 根目录运行。只有显式传入受信任的 `XATHavokInterop` 可执行文件，脚本才会在临时目录对当前 PAP 的 Havok 区段调用 `toXMLFile`。先确认所用版本支持该命令。已有 XML 时可把 `--xat` 和路径换成 `--havok-xml private/animation.xml`，并自行核对来源。
+
+```text
+python scripts/inspect_pap.py private/edited.pap --reference private/original.pap --xat "path/to/XATHavokInterop.exe" --sklb private/target.sklb --output private/readback.json
+```
+
+- `--sklb` 配合 `--xat` 从实际 SKLB 回读骨架，记录载荷指纹。已有骨架 XML 时把 `--sklb private/target.sklb` 换成 `--skeleton-xml private/target.xml`。另查 [SKLB 外层分层](sklb-animation-layers.md)时可用同一指纹核对来源。
+- `--reference` 比较外层布局和时间轴。载荷检查只针对第一个 PAP，需要原版绑定作基准时对原版另跑一次。未提供 `--xat` 或 `--havok-xml` 时，`havok` 为 `null`。
+- 按 `havok.resolved_slots` 查看每个槽的 HavokIndex、实际动画对象 ID 和引用它的绑定下标。数组按容器的引用顺序读取。重复引用、绑定顺序不同或缺少显式映射时先对照原版，不把 XML 文件内的对象顺序当槽号。检查 `errors` 和 `warnings`。
+- 目标骨架需对应当前动作，必要时按[骨架选择规则](handoff.md#xat-转换后的骨架比对)指定对象。提供后才检查骨号上界并列出骨名。未提供时仍能排查负索引和轨道数不符。浮点轨道只核对显式映射长度和负数，槽上界需另查目标。
+- `animations` 中只有 `transform_samples_checked=true` 的未压缩交错轨道做了逐样本有限性和零四元数检查。查看帧数、最大四元数模长偏差与零缩放计数，结合模型判断风险。压缩轨道需要对应解码器另验。报告不判断静置基、采样保真度或游戏效果。
+- 返回 `1` 表示已写出绑定／索引错误报告，`2` 表示读取、转换或参数失败。返回 `0` 时仍核对警告、未检查项及本次计划变更。
+
+### 有绑定却看不出动作
+
+在回读命令上加 `--track-stats` 和 `--output`。统计只覆盖未压缩交错动画的局部变换。报告可能较大，按需开启。
+
+1. 从 `havok.resolved_slots` 找动画对象和绑定下标。对同一绑定，`bindings[b].bone_names[i]` 与 `animations[对象ID].track_stats[i]` 按**轨道号**对应。骨号可能跳跃、重排或被不同绑定复用。缺少配套骨架或显式映射时不能推断骨名。
+2. `first` 是第一帧局部 T/Q/S。`max_from_first` 给出全段相对首帧的最大变化，`end_from_first` 只比较两端。前者明显、后者很小，表示中间有动作又回到了起点。两者都很小也可能是有效的恒定姿势，结合目标 rest 和混合方式判断。
+3. `max_step` 给出相邻样本的最大变化，`step_to_frame` 是第一次达到该值的后一帧，从 0 计数。没有变化时帧号为 `null`。位移用原空间的欧氏距离，旋转用最小夹角（度），缩放用逐轴差的最大绝对值。三个峰值可能出现在不同帧。跨采样率比较速度时先除以对应时间步。
+4. 局部不动的骨仍可随父链移动。首尾同向也可能刚好转完一圈。结合实际层、祖先和源节奏检查峰值前后，按需查 [SKLB 动画层](sklb-animation-layers.md)或[循环接缝](emote-transitions.md)。缺少 `track_stats` 表示未统计，不能按静止处理。
 
 ## 组装流程
 
@@ -35,6 +61,8 @@
 4. 核对目标元数据、区段大小与对齐，写出独立候选，从最终完整 PAP 重新提取载荷并回读。若要求更新既有交付，确认仍基于用户最新稿，完成检查后再替换。
 
 从当前 XAT 版本的帮助或实现确认命令与参数。可查找 `fromFbxAnimation`、`createContainer`、`addAnimation`、`getStats` 与 `toXMLFile` 等功能，并按目标工具链验证 tagfile 或 packfile、压缩布局与容器行为。
+
+部分 XAT 版本的 `fromFbxAnimation` 会在原数组末尾追加动画。导入后发现仍播旧动作时，比较导入前后的统计和引用，确认原槽是否还指向旧对象。可先在空容器生成新动画，再用已验证的替换操作合回目标槽。多动画导出时，核查回读的时长和一处独特姿态，防止预览器重复导出第一个片段。
 
 ## 秒数、采样与时间轴
 

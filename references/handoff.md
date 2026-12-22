@@ -92,7 +92,9 @@ blender --background --factory-startup --python-exit-code 2 --python "scripts/in
 - 文件指纹、Blender/FBX 版本及原始 GlobalSettings。
 - 所有 Model 节点的完整路径、类型、父级与显式局部 T/R/S、Pre/PostRotation、Pivot、继承方式。
 - Skin Cluster 链接节点、权重数量及原始绑定矩阵数组。
-- 原始网格局部坐标包围盒、动画绑定属性和采样键数。
+- 原始网格局部坐标包围盒、动画绑定属性、键数和原始时间刻度，以及曲线所属的动画层和片段。
+
+同一属性可能在多个片段中都有键。先在 `animation_stacks` 找片段名和 ID，通过 `animation_layers` 和 `animation_bindings[].stack_ids` 核对目标路径、通道与时间范围。一个节点可以属于多个层。归属为空时查 `unassigned_animation_bindings` 和源连接，不默认并到第一段。FBX 对象 ID、Blender Action Slot、XAT 的 stack 列表下标和 PAP 的 HavokIndex 各有含义。转换前用当前版本的 `listFbxStacks` 或等效工具确认下标，转换后用该片段独有的姿态和时长回读。
 
 **它不是 FBX 求值器**：缺失的属性不由脚本补默认值；矩阵数组未解释行/列约定；它不决定哪些节点会被 XAT 当骨，也不计算最终蒙皮。需要完整曲线或 Pivot/Pre/Post 求值时，使用经确认的 FBX SDK/Blender 求值路径并核对 XAT 实际输出。不能把“节点数”直接当最终 SKLB 骨数。
 
@@ -108,7 +110,8 @@ python "scripts/compare_havok_skeletons.py" "private/reference.xml" "private/can
 
 - 动画任务要求最终骨架不变时，默认模式要求骨名、顺序、父子和局部参考 T/Q/S 全部一致。
 - 准备“保留原生骨 + 新增自定义骨”的骨架时，可加 `--allow-extra`：原生骨必须原顺序在前，并保留其父子/参考姿态，新骨可以追加。这比 Preserve Compatibility 的**仅骨名/骨序**判据更严格。
-- 多骨架 XML 需 `--skeleton-index`，默认单骨架时自动选择。
+- XML 中可能还含骨架映射器用的参考骨架。默认跟随唯一 `hkaAnimationContainer.skeletons` 的唯一引用，核对报告中的对象 ID、索引和骨数。没有容器时只自动选唯一骨架。引用损坏先查 XML 来源，多个候选时按用途选择。
+- `--skeleton-index` 沿用 **XML 中全部 `hkaSkeleton` 对象从 0 开始的出现顺序**，与 XAT 容器槽号、`#0004` 等对象 ID 分开。两边位置不同可用 `--reference-index 0 --candidate-index 1`，也可只指定一边，另一边自动解析。两种参数形式不能混用。
 - `--tolerance` 默认 `1e-5`，是当前 XML 单位下各分量的绝对误差；按实际比例和精度解释，不能据此断言任意大小模型都无可见误差。
 - 四元数 q 与 −q 等价，脚本不会把符号翻转算作旋转错误。
 - 退出码 `0` 为所选判据通过，`1` 为可读但有差异，`2` 为解析/参数失败。差异是证据；在用户有意编辑的骨上出现差异，不自动等于错误。

@@ -23,7 +23,7 @@
 ## 定向诊断顺序
 
 1. 读取当前实际使用的 MDL、SKLB、PAP 和替换路径，核对文件指纹。用户新导出的测试 FBX、当前 Blender 及后续编辑优先于最初交付。
-2. 检查 PAP 的实际动态采样和轨道到骨的绑定，确认不动部件的运动是否真的存在。根运动可能通过父级传递，不能只统计直接权重骨有没有独立关键帧。
+2. 检查 PAP 的[实际动态采样和轨道绑定](pap-authoring.md#有绑定却看不出动作)，确认不动部件的运动是否真的存在。根运动可能通过父级传递，不能只统计直接权重骨有没有独立关键帧。
 3. 读取 SKLB 的实际 `hpla`。将层内每个索引按**当前 Havok 骨序**解析成骨名，与原生层分工和目标动作比较。尤其检查新增骨、删骨后复用的旧编号、每条不动骨链的运动根骨。
 4. 判断原版哪些层承担根／附属装备／叠加运动，再为当前骨架维护相应成员。PAP 条目的 Type、HavokIndex、MotionTimeline Blend Group 和 `hpla` 层 ID 不能未经核实直接等同；保留目标的层分工，不按字段名字猜编号关系。
 5. 在独立 SKLB 中修正已确定的层成员，保持已确认的 Havok 载荷和当前模型／PAP。回读通过后交付，只变一个因素做实机验证。需要时收起重装备／重绘以重载骨架。
@@ -38,7 +38,24 @@
 python scripts/inspect_sklb_layers.py private/target.sklb --skeleton-xml private/target-skeleton.xml --output private/sklb-layers.json
 ```
 
-输出层 ID、成员索引／骨名、重复及跨层重叠、未登记骨、越界索引和 Havok 载荷指纹。结构可解析不等于语义正确；未登记、重复或跨层重叠需按本目标分层解释。没有 XML 时不猜骨数或骨名，也不能据此声称覆盖完整。
+输出层 ID、成员索引／骨名、重复及跨层重叠、未登记骨、越界索引和 Havok 载荷指纹。带映射器的 XML 中第一个骨架可能是映射来源。先查报告的 `selection`、`skeleton_id` 与骨数，必要时按[骨架选择规则](handoff.md#xat-转换后的骨架比对)指定 `--skeleton-index`。没有 XML 时不猜骨数或骨名。未登记、重复或跨层重叠需按本目标分层解释。
+
+骨序变更后，将新旧 SKLB 分别配上各自的 XML，再按骨名比较层 ID。这样可以发现索引仍在范围内、实际指向的骨却变了的情况。
+
+```text
+python scripts/inspect_sklb_layers.py private/target.sklb --skeleton-xml private/target.xml --reference-sklb private/original.sklb --reference-xml private/original.xml --strict-indices --output private/layer-diff.json
+```
+
+若本机有支持 `toXMLFile` 的可信 XAT，可直接从两份 SKLB 临时导出各自的 XML，避免误用旧文件。只查一份时省略 `--reference-sklb` 及其路径。
+
+```text
+python scripts/inspect_sklb_layers.py private/target.sklb --reference-sklb private/original.sklb --xat "path/to/XATHavokInterop.exe" --strict-indices --output private/layer-diff.json
+```
+
+- `same_payload` 仅比较内层 Havok 区段。若为真而外部 XML 显示不同骨序，先核对 XML 来源和所选骨架对象。层名单可以在相同载荷外独立变化。
+- `membership_changes` 中每根骨的 `null` 表示那一侧没有这根骨，`[]` 表示骨存在但没有登记到任何层。层差异供核查，不自动判错。若层 ID 重复，改为分别检查两份完整报告。
+- `structural_parse_pass` 只表示读出了层结构。`index_range_pass` 在发现非法索引时为 `false`，缺骨数且未见负数时为 `null`。任一侧越界时跳过按名对比，整个 `membership_changes` 为 `null`。
+- 默认读出报告即返回 `0`。批量检查可加 `--strict-indices`，配合 `--xat` 或相应骨架 XML 使用。任一侧越界仍写报告并返回 `1`。解析失败也返回 `1`，参数错误返回 `2`。
 
 ## 二进制读取与最小修改边界
 
